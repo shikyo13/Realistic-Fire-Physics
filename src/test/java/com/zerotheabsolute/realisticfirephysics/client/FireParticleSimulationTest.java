@@ -102,4 +102,95 @@ class FireParticleSimulationTest {
         model.advance(.05, .05, (t, x, y, z, out) -> out[0] = Double.NaN);
         assertEquals(0, model.size());
     }
+
+    @Test
+    void aColumnLiftsSmokeAndItRetainsItsExpansionOnLeavingTheDraft() {
+        var field = new ThermalDraft();
+        field.begin(0, 0, 0, 0);
+        field.add(0, 0, 0, 40);
+        field.finish();
+        FireParticleSimulation.Airflow column =
+                (t, x, y, z, out) -> {
+                    CALM.sample(t, x, y, z, out);
+                    field.apply(t, x, y, z, out);
+                };
+        var still = new FireParticleSimulation();
+        var hot = new FireParticleSimulation();
+        var slow = new FireParticleSimulation();
+        for (var model : new FireParticleSimulation[] {still, hot, slow})
+            model.spawn(true, 0, 0, 0, 1, 42);
+        for (int i = 1; i <= 20; i++) {
+            still.advance(.05, i * .05, CALM);
+            hot.advance(.05, i * .05, column);
+            if (i % 2 == 0) slow.advance(.1, i * .05, column);
+        }
+        assertTrue(hot.get(0).y > still.get(0).y + 1);
+        assertTrue(hot.get(0).expansion > still.get(0).expansion);
+        assertEquals(hot.get(0).y, slow.get(0).y, 1e-8);
+        assertEquals(hot.get(0).z, slow.get(0).z, 1e-8);
+        assertEquals(hot.get(0).expansion, slow.get(0).expansion, 1e-8);
+        double width = hot.get(0).expansion;
+        hot.advance(.25, 1.25, CALM);
+        assertTrue(hot.get(0).expansion >= width);
+        hot.clear();
+        hot.spawn(true, 0, 0, 0, 1, 42);
+        assertEquals(0, hot.get(0).expansion);
+    }
+
+    @Test
+    void smokeSpreadsBeneathARoofThenRisesAtTheEdge() {
+        var fire = new FireParticleSimulation();
+        fire.spawn(true, 0, .8, 0, 1, 55);
+        var p = fire.get(0);
+        p.x = p.z = p.vx = p.vz = p.phase = 0;
+        p.y = .98;
+        p.vy = 3;
+        FireParticleSimulation.Terrain roof =
+                (x, y, z) ->
+                        x < 1 && y >= 1
+                                ? FireParticleSimulation.Space.SOLID
+                                : FireParticleSimulation.Space.AIR;
+        FireParticleSimulation.Airflow up =
+                (t, x, y, z, out) -> {
+                    CALM.sample(t, x, y, z, out);
+                    out[1] = 2;
+                };
+        fire.advance(.05, .05, up, roof);
+        assertTrue(p.y < 1 && p.vx > 1.5);
+        for (int i = 2; i <= 35; i++) {
+            fire.advance(.05, i * .05, up, roof);
+            assertEquals(1, fire.size());
+            assertTrue(p.x >= 1 || p.y < 1);
+        }
+        assertTrue(p.x > 1 && p.y > 1.2);
+    }
+
+    @Test
+    void smokeSlidesAlongWallsButBothParticlesExpireInWaterOrUnloadedSpace() {
+        var fire = new FireParticleSimulation();
+        for (boolean smoke : new boolean[] {true, false}) {
+            fire.spawn(smoke, 0, 0, 0, 1, 7);
+            var p = fire.get(fire.size() - 1);
+            p.x = .98;
+            p.y = 0;
+            p.vx = p.vy = 2;
+        }
+        fire.advance(
+                .05,
+                .05,
+                CALM,
+                (x, y, z) ->
+                        x >= 1
+                                ? FireParticleSimulation.Space.SOLID
+                                : FireParticleSimulation.Space.AIR);
+        assertEquals(1, fire.size());
+        assertTrue(fire.get(0).smoke);
+        assertTrue(fire.get(0).x < 1 && fire.get(0).y > 0);
+        fire.spawn(false, 0, 0, 0, 1, 88);
+        fire.advance(.05, .1, CALM, (x, y, z) -> FireParticleSimulation.Space.ABSORB);
+        assertEquals(0, fire.size());
+        fire.spawn(true, 0, 0, 0, 1, 35);
+        fire.advance(.05, .15, CALM, (x, y, z) -> FireParticleSimulation.Space.SOLID);
+        assertEquals(0, fire.size());
+    }
 }

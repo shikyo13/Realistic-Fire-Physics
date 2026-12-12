@@ -316,7 +316,7 @@ final class StructureFireClient {
         final int[] cells;
         final float textureU, textureV;
         long updated = -1;
-        float cover, heat, ember;
+        float heatAlpha, emberAlpha;
 
         Corner(Face face, int u, int v) {
             this.face = face;
@@ -344,7 +344,7 @@ final class StructureFireClient {
         void update(double now) {
             if (updated == frame) return;
             updated = frame;
-            cover = heat = ember = 0;
+            float cover = 0, heat = 0, ember = 0;
             for (int cell : cells) {
                 long ignition = face.block.ignition[cell];
                 if (ignition == BurningBlock.UNBURNED) continue;
@@ -360,12 +360,24 @@ final class StructureFireClient {
                                                 / FireSettings.SMOLDER_TICKS)
                                 * .25f;
             }
+            heatAlpha =
+                    ShaderPackRendering.groundAlpha(
+                            ShaderPackRendering.GroundLayer.HEAT, cover, heat, ember, 0, 0);
+            emberAlpha =
+                    ShaderPackRendering.groundAlpha(
+                            ShaderPackRendering.GroundLayer.EMBER,
+                            cover,
+                            heat,
+                            ember,
+                            0,
+                            now / 20,
+                            point.x + point.y * .73,
+                            point.z);
         }
 
         float alpha(ShaderPackRendering.GroundLayer layer, double now) {
             update(now);
-            return ShaderPackRendering.groundAlpha(
-                    layer, cover, heat, ember, 0, now / 20, point.x + point.y * .73, point.z);
+            return layer == ShaderPackRendering.GroundLayer.HEAT ? heatAlpha : emberAlpha;
         }
     }
 
@@ -516,22 +528,26 @@ final class StructureFireClient {
                                     (mesh.block.fuel == StructureFuel.LEAVES ? .82 : .78)
                                             * (.55 + .45 * fullness)
                                             * face.motion.height(seed, strength);
-                            JoinedFlames.WORLD.add(
+                            JoinedFlames.WORLD.addSurface(
                                     point.x,
                                     point.y - .16,
                                     point.z,
                                     (.46 + seed * .16) * (.55 + .45 * fullness),
                                     height,
-                                    face.motion.up(),
+                                    face.motion.up().x,
+                                    face.motion.up().z,
                                     seed,
                                     strength * face.motion.brightness(seed),
-                                    face.direction.getAxis() != Direction.Axis.Y);
+                                    face.direction.getAxis() != Direction.Axis.Y,
+                                    face.normal.x,
+                                    face.normal.y,
+                                    face.normal.z);
                         }
                 }
             }
         }
         buffer.endBatch(flameType);
-        if (reflection) return;
+        if (reflection || !FireParticles.accepting()) return;
         for (var mesh : VISIBLE) {
             if (mesh.block.quenched || mesh.time >= mesh.block.coolAt()) continue;
             double age = (mesh.time - mesh.block.firstIgnition) / 20;

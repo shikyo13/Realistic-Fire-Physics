@@ -13,8 +13,8 @@ A fire overhaul for Minecraft Java 1.21.1 with spreading flames, glowing embers,
 - Hot air subtly distorts the scenery behind flames while foreground objects remain clear. Distortion works with the standard renderer and supported Iris shader packs.
 - Rare hot embers drift away from established fires and can ignite dry ground, wood, or leaves when they land. They cool during flight, and water or exposed rain extinguishes them.
 - Fire sounds follow their sources, including thrown torches and falling timber, and fade with distance. Throwing a torch produces a brief rush of flame as it flies away.
-- Burning trunks and branches lose support, fall with their attached canopy, and settle into the terrain. Falling wood keeps burning and can ignite nearby fuel; water extinguishes it.
-- Larger fires move in rolling groups of flames and produce a fuller roar as nearby vegetation and wood burn.
+- Burning trunks and branches lose support, fall with their attached canopy, and settle into the terrain. Flames trail each branch as it swings down. Fallen wood can ignite nearby fuel until it burns out or water extinguishes it.
+- As patches of fire meet, they draw air into a shared updraft. Flames roll together, smoke billows outward, and sparks ride the rising air. The roar grows fuller as more wood and vegetation catch.
 - A dropped torch gradually dries and ignites the grass beneath it. Picking it up or wetting the ground interrupts ignition.
 - Water and rain extinguish fire and torches. Placed torches can be relit with flint and steel.
 - Candles and candle cakes use animated flames at each wick.

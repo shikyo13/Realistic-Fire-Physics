@@ -31,6 +31,7 @@ final class FallingTimberFlames {
         final int[] ages;
         final float seed;
         float heat, nextHeat, coverage, nextCoverage;
+        double wakeX, wakeZ, stretch;
 
         Source(int part, Vec3 point, Direction face, int[] ages, float seed) {
             this.part = part;
@@ -60,7 +61,7 @@ final class FallingTimberFlames {
     private static final class Mesh {
         final List<Source> sources = new ArrayList<>();
         final FlameMotion motion = new FlameMotion();
-        final Vector3f point = new Vector3f();
+        final Vector3f point = new Vector3f(), last = new Vector3f(), normal = new Vector3f();
         int previousAge = -1;
 
         Mesh(FallingTimber body) {
@@ -123,6 +124,7 @@ final class FallingTimberFlames {
     }
 
     static void collect(RenderLevelStageEvent event, double now, boolean collectFlames) {
+        if (!collectFlames && !FireParticles.accepting()) return;
         var level = Minecraft.getInstance().level;
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         var entries = MESHES.entrySet().iterator();
@@ -140,8 +142,21 @@ final class FallingTimberFlames {
             var rotation = body.rotation(partial);
             mesh.motion.update(now / 20, position.x, position.y, position.z);
             if (mesh.previousAge != body.age()) {
-                for (var source : mesh.sources)
+                var previous = body.rotation(0);
+                var current = body.rotation(1);
+                var travel = body.getPosition(1).subtract(body.getPosition(0));
+                for (var source : mesh.sources) {
                     source.update(body.age(), body.parts().get(source.part).fuel().flameTicks);
+                    // Each branch sweeps a different arc even when the trunk pivots in place.
+                    var point = source.point;
+                    mesh.point.set((float) point.x, (float) point.y, (float) point.z);
+                    previous.transform(mesh.last.set(mesh.point));
+                    current.transform(mesh.point);
+                    source.wakeX = FlameFold.trail(travel.x + mesh.point.x - mesh.last.x);
+                    source.wakeZ = FlameFold.trail(travel.z + mesh.point.z - mesh.last.z);
+                    source.stretch =
+                            1 + .38 * FlameFold.trail(travel.y + mesh.point.y - mesh.last.y);
+                }
                 mesh.previousAge = body.age();
             }
             for (var source : mesh.sources) {
@@ -163,18 +178,25 @@ final class FallingTimberFlames {
                 double coverage =
                         source.coverage + (source.nextCoverage - source.coverage) * partial;
                 double fullness = .55 + .45 * Math.sqrt(coverage / (GROUP_WIDTH * GROUP_WIDTH));
-                JoinedFlames.WORLD.add(
+                var normal = source.face.getNormal();
+                rotation.transform(mesh.normal.set(normal.getX(), normal.getY(), normal.getZ()));
+                JoinedFlames.WORLD.addSurface(
                         x,
                         y - ROOT_DROP,
                         z,
                         (.46 + source.seed * .16) * fullness,
                         (part.leaf() ? .82 : .78)
                                 * fullness
-                                * mesh.motion.height(source.seed, strength),
-                        mesh.motion.up(),
+                                * mesh.motion.height(source.seed, strength)
+                                * source.stretch,
+                        mesh.motion.up().x + source.wakeX,
+                        mesh.motion.up().z + source.wakeZ,
                         source.seed,
                         strength * mesh.motion.brightness(source.seed),
-                        source.face.getAxis() != Direction.Axis.Y);
+                        source.face.getAxis() != Direction.Axis.Y,
+                        mesh.normal.x,
+                        mesh.normal.y,
+                        mesh.normal.z);
             }
         }
     }

@@ -145,4 +145,33 @@ class BurnCornerStateTest {
         assertEquals(0, state.ember, .000001);
         assertTrue(FireField.emberEnd(sample(1, 100, true)) <= naturalEnd);
     }
+
+    @Test
+    void replacingASingleCornerContributorInvalidatesTheContinuousSegment() {
+        var values = new FirePacket.Sample[4];
+        var state = new BurnCornerState(values);
+        var reference = new FirePacket.Sample[4];
+        var random = new java.util.Random(2026);
+        for (int i = 0; i < 3000; i++) {
+            int slot = random.nextInt(4);
+            var item =
+                    random.nextBoolean()
+                            ? null
+                            : sample(
+                                    1 + random.nextInt(3),
+                                    i - random.nextInt(500),
+                                    random.nextBoolean());
+            state.replace(slot & 1, slot >> 1, item);
+            reference[slot] = item;
+            var fresh = new BurnCornerState(reference);
+            for (double time = i; time < i + 1; time += .25) {
+                state.update(time);
+                fresh.update(time);
+                assertEquals(fresh.heat, state.heat);
+                assertEquals(fresh.ember, state.ember);
+                assertEquals(fresh.cover, state.cover);
+                assertEquals(fresh.dry, state.dry);
+            }
+        }
+    }
 }

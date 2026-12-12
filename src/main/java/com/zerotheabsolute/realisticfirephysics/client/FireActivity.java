@@ -6,6 +6,7 @@ final class FireActivity {
     private static final int CAPACITY = WIDTH * WIDTH * WIDTH;
     private final float[] mass = new float[CAPACITY];
     private final int[] occupied = new int[CAPACITY];
+    final ThermalDraft draft = new ThermalDraft();
     private final FireSoundField sounds = new FireSoundField();
     final FireSoundField.Emitter[] emitters = sounds.emitters;
     private int count, originX, originY, originZ;
@@ -13,6 +14,7 @@ final class FireActivity {
     void clear() {
         resetBins();
         sounds.clear();
+        draft.clear();
     }
 
     private void resetBins() {
@@ -21,6 +23,11 @@ final class FireActivity {
     }
 
     void begin(double px, double py, double pz) {
+        begin(px, py, pz, 0);
+    }
+
+    void begin(double px, double py, double pz, double seconds) {
+        draft.begin(seconds, px, py, pz);
         resetBins();
         sounds.begin(px, py, pz);
         originX = cell(px) - RADIUS;
@@ -49,6 +56,7 @@ final class FireActivity {
         if (at < 0) return;
         if (mass[at] == 0) occupied[count++] = at;
         mass[at] += energy;
+        draft.add(px, py, pz, energy);
         sounds.add(px, py, pz, energy, woodFraction);
     }
 
@@ -66,11 +74,8 @@ final class FireActivity {
         return nearby / (8 + nearby);
     }
 
-    void addSound(double px, double py, double pz, float energy, float woodFraction) {
-        sounds.add(px, py, pz, energy, woodFraction);
-    }
-
     void finish() {
+        draft.finish();
         sounds.finish();
     }
 }

@@ -26,7 +26,10 @@ final class FireParticles {
     private static final double SOURCE_SPACING = 2, VIEW_DISTANCE_SQUARED = 48 * 48;
     private static final FireParticleSimulation SIMULATION = new FireParticleSimulation();
     private static final FireParticleSimulation.Airflow AIRFLOW = WorldAirflow::sample;
-    private static final LongOpenHashSet OFFERED = new LongOpenHashSet(2048);
+    private static final FireParticleSimulation.Terrain TERRAIN = FireParticles::space;
+    private static final LongOpenHashSet OFFERED = new LongOpenHashSet(MAX_SOURCE_CELLS);
+    private static final Source[] SOURCES = new Source[MAX_SOURCE_CELLS];
+
     private static final int[] ORDER = new int[FireParticleSimulation.CAPACITY];
     private static final IntComparator BACK_TO_FRONT =
             (a, b) -> Double.compare(SIMULATION.get(b).distance, SIMULATION.get(a).distance);
@@ -37,7 +40,17 @@ final class FireParticles {
     private static int newSmoke, newSparks;
     private static Vec3 camera = Vec3.ZERO;
 
+    private static final class Source {
+        double x, y, z;
+        float heat, smoke;
+        long seed;
+    }
+
     private FireParticles() {}
+
+    static boolean accepting() {
+        return accepting;
+    }
 
     static boolean hasParticles() {
         if (owner != Minecraft.getInstance().level) clear();
@@ -62,23 +75,23 @@ final class FireParticles {
         long tick = level.getGameTime();
         accepting = visiblePass && tick != previousTick;
         if (!accepting) return;
-        if (previousTick != Long.MIN_VALUE) {
-            SIMULATION.advance((tick - previousTick) / 20.0, tick / 20.0, AIRFLOW);
-            for (int i = 0; i < SIMULATION.size(); ) {
-                var p = SIMULATION.get(i);
-                BLOCK.set(p.x, p.y, p.z);
-                if (!level.hasChunkAt(BLOCK)
-                        || level.getFluidState(BLOCK).is(FluidTags.WATER)
-                        || level.getBlockState(BLOCK).isSolidRender(level, BLOCK)) {
-                    SIMULATION.remove(i);
-                } else i++;
-            }
-        }
+        if (previousTick != Long.MIN_VALUE)
+            SIMULATION.advance((tick - previousTick) / 20.0, tick / 20.0, AIRFLOW, TERRAIN);
         previousTick = tick;
         OFFERED.clear();
         newSmoke = newSparks = 0;
         WICKS.clear();
         TorchParticleSources.collect(tick);
+    }
+
+    private static FireParticleSimulation.Space space(double x, double y, double z) {
+        BLOCK.set(x, y, z);
+        if (!owner.hasChunkAt(BLOCK)) return FireParticleSimulation.Space.ABSORB;
+        var state = owner.getBlockState(BLOCK);
+        if (state.getFluidState().is(FluidTags.WATER)) return FireParticleSimulation.Space.ABSORB;
+        return state.isSolidRender(owner, BLOCK)
+                ? FireParticleSimulation.Space.SOLID
+                : FireParticleSimulation.Space.AIR;
     }
 
     static void offer(double x, double y, double z, float heat, float smoke) {
@@ -98,14 +111,38 @@ final class FireParticles {
                         (int) Math.floor(y / SOURCE_SPACING),
                         (int) Math.floor(z / SOURCE_SPACING));
         if (!OFFERED.add(cell)) return;
-        long seed = cell ^ previousTick * 0x9e3779b97f4a7c15L;
-        if (newSmoke < MAX_NEW_SMOKE
-                && FireParticleSimulation.random(seed) < smoke * .10
-                && SIMULATION.spawn(true, x, y, z, heat, seed)) newSmoke++;
-        if (heat < .2 || FireParticleSimulation.random(seed + 19) >= heat * .12) return;
-        int burst = FireParticleSimulation.random(seed + 31) < .14 ? 4 : 1;
-        for (int i = 0; i < burst && newSparks < MAX_NEW_SPARKS; i++)
-            if (SIMULATION.spawn(false, x, y, z, heat, seed + 43 + i * 101L)) newSparks++;
+        int index = OFFERED.size() - 1;
+        var source = SOURCES[index];
+        if (source == null) source = SOURCES[index] = new Source();
+        source.x = x;
+        source.y = y;
+        source.z = z;
+        source.heat = heat;
+        source.smoke = smoke;
+        source.seed = cell ^ previousTick * 0x9e3779b97f4a7c15L;
+    }
+
+    private static void releaseParticles() {
+        // Draw without replacement so a large canopy cannot starve the ground beneath it.
+        for (int n = OFFERED.size(); n > 0; n--) {
+            if (newSmoke >= MAX_NEW_SMOKE && newSparks >= MAX_NEW_SPARKS) break;
+            int pick = (int) (n * FireParticleSimulation.random(previousTick * 331 + n));
+            var source = SOURCES[pick];
+            SOURCES[pick] = SOURCES[n - 1];
+            SOURCES[n - 1] = source;
+            long seed = source.seed;
+            if (newSmoke < MAX_NEW_SMOKE
+                    && FireParticleSimulation.random(seed) < source.smoke * .10
+                    && SIMULATION.spawn(true, source.x, source.y, source.z, source.heat, seed))
+                newSmoke++;
+            if (source.heat < .2 || FireParticleSimulation.random(seed + 19) >= source.heat * .12)
+                continue;
+            int burst = FireParticleSimulation.random(seed + 31) < .14 ? 4 : 1;
+            for (int i = 0; i < burst && newSparks < MAX_NEW_SPARKS; i++)
+                if (SIMULATION.spawn(
+                        false, source.x, source.y, source.z, source.heat, seed + 43 + i * 101L))
+                    newSparks++;
+        }
     }
 
     static void wick(
@@ -134,6 +171,10 @@ final class FireParticles {
     }
 
     static void render(RenderLevelStageEvent event, MultiBufferSource.BufferSource buffer) {
+        if (accepting) {
+            releaseParticles();
+            accepting = false;
+        }
         float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
         Vec3 right = new Vec3(event.getCamera().getLeftVector()).scale(-1);
         Vec3 up = new Vec3(event.getCamera().getUpVector());
@@ -172,13 +213,17 @@ final class FireParticles {
         if (depth <= NEAR_FADE_START) return;
         double age = p.age + partial / 20.0;
         double remaining = Math.max(0, 1 - age / p.lifetime);
+        double billow = p.smoke ? p.scale * Math.clamp((p.vy - .35) * .44, 0, 1) : 0;
         float alpha =
                 (float)
                         (Math.min(1, age * (p.smoke ? 3 : 12))
                                 * Math.min(1, remaining * 3)
-                                * (p.smoke ? .20 : .95)
+                                * (p.smoke ? .20 + .14 * billow : .95)
                                 * Math.min(1, (depth - NEAR_FADE_START) / NEAR_FADE_DISTANCE));
-        double size = p.smoke ? p.radius + age * (.18 + .12 * p.phase) * p.scale : p.radius;
+        double size =
+                p.smoke
+                        ? p.radius + (age * (.18 + .12 * p.phase) + p.expansion) * p.scale
+                        : p.radius;
         double width = size * (p.smoke ? .8 + .5 * p.phase : 1);
         double height =
                 p.smoke

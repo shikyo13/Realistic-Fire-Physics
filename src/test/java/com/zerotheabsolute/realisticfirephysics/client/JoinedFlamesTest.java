@@ -136,4 +136,18 @@ class JoinedFlamesTest {
             }
         }
     }
+
+    @Test
+    void tiesKeepScanOrderAndTheOtherArmMustPointAway() {
+        var fire = new JoinedFlames();
+        add(fire, 0, 1, 0);
+        add(fire, 0, 1, .25);
+        add(fire, .25, 1, 0);
+        add(fire, .375, 1, .125);
+        add(fire, -.75, 1, 0);
+        add(fire, -.5, 1, 0);
+        fire.link();
+        assertEquals(2, fire.firstLink(0));
+        assertEquals(5, fire.secondLink(0));
+    }
 }

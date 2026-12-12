@@ -68,7 +68,7 @@ public final class ShaderPackRendering extends RenderStateShard {
         super("realisticfirephysics_shader_pack", () -> {}, () -> {});
     }
 
-    private static ResourceLocation texture(String name) {
+    static ResourceLocation texture(String name) {
         return ResourceLocation.fromNamespaceAndPath(
                 RealisticFirePhysics.MOD_ID, "textures/effect/" + name + ".png");
     }
@@ -202,8 +202,12 @@ public final class ShaderPackRendering extends RenderStateShard {
     }
 
     public static int frame(float seed) {
+        return frame(seconds(), seed);
+    }
+
+    static int frame(double seconds, float seed) {
         return Math.floorMod(
-                (long) Math.floor(seconds() * FRAMES_PER_SECOND + seed * FRAME_COUNT), FRAME_COUNT);
+                (long) Math.floor(seconds * FRAMES_PER_SECOND + seed * FRAME_COUNT), FRAME_COUNT);
     }
 
     public static void animatedVertex(

@@ -35,6 +35,7 @@ public final class WorldAirflow {
         if (com.zerotheabsolute.realisticfirephysics.FireSettings.TERRAIN_WIND.get())
             WIND.sample(seconds, x, y, z, out);
         else AMBIENT.sample(seconds, x, y, z, out);
+        FireEnvironment.ACTIVITY.draft.apply(seconds, x, y, z, out);
     }
 
     @SubscribeEvent

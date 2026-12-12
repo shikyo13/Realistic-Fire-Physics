@@ -1,7 +1,11 @@
 {
   "vertex": "realisticfirephysics:flame",
-  "fragment": "realisticfirephysics:flame",
-  "samplers": [],
+  "fragment": "realisticfirephysics:surface_flame",
+  "samplers": [
+    {
+      "name": "Sampler0"
+    }
+  ],
   "attributes": [
     "Position",
     "Color",
@@ -52,22 +56,6 @@
         0,
         0,
         1
-      ]
-    },
-    {
-      "name": "GameTime",
-      "type": "float",
-      "count": 1,
-      "values": [
-        0
-      ]
-    },
-    {
-      "name": "RootSoftness",
-      "type": "float",
-      "count": 1,
-      "values": [
-        0.22
       ]
     }
   ]

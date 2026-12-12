@@ -16,10 +16,21 @@ final class FireParticleSimulation {
         void sample(double time, double x, double y, double z, double[] out);
     }
 
+    enum Space {
+        AIR,
+        SOLID,
+        ABSORB
+    }
+
+    @FunctionalInterface
+    interface Terrain {
+        Space at(double x, double y, double z);
+    }
+
     static final class Particle {
         boolean smoke;
         double x, y, z, oldX, oldY, oldZ, vx, vy, vz, age, lifetime;
-        double radius, rotation, spin, phase, heat, distance, scale;
+        double radius, expansion, rotation, spin, phase, heat, distance, scale;
     }
 
     FireParticleSimulation() {
@@ -46,6 +57,7 @@ final class FireParticleSimulation {
         p.heat = Math.clamp(heat, 0, 1);
         p.age = 0;
         p.scale = 1;
+        p.expansion = 0;
         p.lifetime = smoke ? 4.8 + random(seed + 1) * 2.8 : 2.5 + random(seed + 1) * 3;
         p.x = p.oldX = x + (random(seed + 2) - .5) * .5;
         p.y = p.oldY = y + random(seed + 3) * .15;
@@ -91,6 +103,10 @@ final class FireParticleSimulation {
     }
 
     void advance(double seconds, double time, Airflow airflow) {
+        advance(seconds, time, airflow, null);
+    }
+
+    void advance(double seconds, double time, Airflow airflow, Terrain terrain) {
         if (!Double.isFinite(seconds) || seconds <= 0 || !Double.isFinite(time)) return;
         double elapsed = Math.min(seconds, MAX_CATCH_UP_SECONDS);
         int steps = (int) Math.ceil(elapsed / MAX_STEP_SECONDS);
@@ -106,26 +122,71 @@ final class FireParticleSimulation {
                 remove(i);
                 continue;
             }
+            boolean alive = true;
             for (int step = 0; step < steps; step++) {
                 airflow.sample(time - elapsed + (step + 1) * dt, p.x, p.y, p.z, wind);
-                double cooling = 1 - p.age / p.lifetime;
+                double cooling = 1 - (p.age - elapsed + (step + 1) * dt) / p.lifetime;
+                // Lateral rolls grow with the local updraft. A small wick in still air stays quiet.
+                double draft = Math.clamp(wind[1], 0, 3.8);
+                if (draft > 0) {
+                    double t = time - elapsed + (step + 1) * dt;
+                    wind[0] += .39 * draft * FlameFold.roll(t, p.x, p.y, p.z);
+                    wind[2] += .39 * draft * FlameFold.eddy(t, p.x, p.y, p.z);
+                }
                 double lift = p.smoke ? .45 + .75 * p.heat * cooling : 2.3 * p.heat * cooling - .7;
                 double drag = p.smoke ? SMOKE_DRAG : SPARK_DRAG;
                 double blend = -Math.expm1(-drag * dt);
                 p.vx += (wind[0] - p.vx) * blend;
                 p.vy += (wind[1] + lift - p.vy) * blend;
                 p.vz += (wind[2] - p.vz) * blend;
-                p.x += p.vx * dt;
-                p.y += p.vy * dt;
-                p.z += p.vz * dt;
+                if (!move(p, dt, terrain)) {
+                    alive = false;
+                    break;
+                }
                 p.rotation += p.spin * dt;
+                // Smoke retains the air mixed into it even after leaving the hot column.
+                if (p.smoke)
+                    p.expansion += dt * .39 * p.scale * Math.clamp((p.vy - .35) * .44, 0, 1);
             }
-            if (!Double.isFinite(p.x + p.y + p.z)) {
+            if (!alive) {
                 remove(i);
                 continue;
             }
             i++;
         }
+    }
+
+    private static boolean move(Particle p, double dt, Terrain terrain) {
+        double x = p.x + p.vx * dt, y = p.y + p.vy * dt, z = p.z + p.vz * dt;
+        if (!Double.isFinite(x + y + z)) return false;
+        Space space = terrain == null ? Space.AIR : terrain.at(x, y, z);
+        if (space == Space.AIR) {
+            p.x = x;
+            p.y = y;
+            p.z = z;
+            return true;
+        }
+        if (space == Space.ABSORB || !p.smoke || terrain.at(p.x, p.y, p.z) != Space.AIR)
+            return false;
+        // Only solid contacts need extra samples. Slide in the open axes, never into water.
+        if (terrain.at(x, p.y, p.z) == Space.AIR) p.x = x;
+        else p.vx = 0;
+        if (terrain.at(p.x, p.y, z) == Space.AIR) p.z = z;
+        else p.vz = 0;
+        if (terrain.at(p.x, y, p.z) == Space.AIR) {
+            p.y = y;
+        } else {
+            if (p.vy > 0) {
+                // Turn the rising flow into a radial ceiling jet. Repeated contact contributes
+                // only the lift gained since the previous step.
+                double impulse = Math.min(2.1, .7 * p.vy);
+                double azimuth = 2 * Math.PI * p.phase;
+                p.vx += impulse * Math.cos(azimuth);
+                p.vz += impulse * Math.sin(azimuth);
+            }
+            p.vy = 0;
+        }
+        return true;
     }
 
     void remove(int index) {

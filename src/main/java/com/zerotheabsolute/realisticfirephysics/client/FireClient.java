@@ -25,11 +25,8 @@ public final class FireClient {
     private static final Map<FireField.Site, FirePacket.Sample> SAMPLES = new HashMap<>();
     private static final Set<FireField.Site> MESH = new HashSet<>();
     private static final Map<FireField.Site, Corner> CORNERS = new HashMap<>();
-    private static final Map<BlockPos, Tile> TILES = new HashMap<>();
+    private static final Map<BlockPos, Tile> TILES = new LinkedHashMap<>();
     private static final Map<FireField.Site, FirePacket.Sample> SMOKE_SITES = new HashMap<>();
-    private static final Map<FireField.Site, FirePacket.Sample> FLAME_SITES = new HashMap<>();
-    private static final List<FirePacket.Sample> VISIBLE_SMOKE = new ArrayList<>();
-    private static final List<Tile> VISIBLE_PLUMES = new ArrayList<>();
     private static final ShaderPackRendering.GroundLayer[] GROUND_LAYERS =
             ShaderPackRendering.GroundLayer.values();
     private static final UniformQuadGrid HEAT_QUADS =
@@ -253,6 +250,7 @@ public final class FireClient {
         }
         boolean reset = p.reset() || !dimension.equals(p.dimension());
         if (reset) {
+            FireEnvironment.reset();
             FireParticles.clear();
             TorchParticleSources.clear();
             PlantBurnMasks.clear();
@@ -262,7 +260,6 @@ public final class FireClient {
             CORNERS.clear();
             clearTiles();
             SMOKE_SITES.clear();
-            FLAME_SITES.clear();
         }
         dimension = p.dimension();
         var level = Minecraft.getInstance().level;
@@ -274,24 +271,19 @@ public final class FireClient {
                 PlantBurnMasks.removed(s.site());
                 GroundBurnMasks.removed(s.site());
                 SMOKE_SITES.remove(s.site());
-                FLAME_SITES.remove(s.site());
                 continue;
             }
             SAMPLES.put(s.site(), s);
             PlantBurnMasks.changed(s);
             GroundBurnMasks.changed(s);
-            if (!s.quenched()
-                    && s.fuel() != 3
-                    && FireClocks.get(level).time(s.block(), p.clock()) - s.ignition()
-                            < FireField.lifetime(s.fuel())) FLAME_SITES.put(s.site(), s);
-            else FLAME_SITES.remove(s.site());
             if ((s.site().x() & 7) == 3 && (s.site().z() & 7) == 3) SMOKE_SITES.put(s.site(), s);
             addMesh(s.site());
+            TILES.get(s.block()).plumes.accept(s, FireClocks.get(level).time(s.block(), p.clock()));
             markEffects(s);
             for (int dx = 0; dx <= 1; dx++)
                 for (int dz = 0; dz <= 1; dz++) {
                     var c = CORNERS.get(s.site().offset(dx, dz));
-                    if (c != null) c.refresh();
+                    if (c != null) c.replace(dx, dz, s);
                 }
         }
         for (var pos : changedTiles) refreshTile(pos);
@@ -308,7 +300,6 @@ public final class FireClient {
                 GroundBurnMasks.removed(site);
                 PlantBurnMasks.removed(site);
                 SMOKE_SITES.remove(site);
-                FLAME_SITES.remove(site);
             }
         for (var block : changedTiles) refreshTile(block);
         var level = Minecraft.getInstance().level;
@@ -324,6 +315,8 @@ public final class FireClient {
     }
 
     private static void removeMesh(FireField.Site source, Set<BlockPos> changedTiles) {
+        var owner = TILES.get(source.block());
+        if (owner != null) owner.plumes.remove(source);
         for (int dx = -1; dx <= 1; dx++)
             for (int dz = -1; dz <= 1; dz++) {
                 var site = source.offset(dx, dz);
@@ -344,7 +337,7 @@ public final class FireClient {
                 if (TILES.containsKey(site.block())
                         || TILES.containsKey(site.offset(-1, 0).block())
                         || TILES.containsKey(site.offset(0, -1).block())
-                        || TILES.containsKey(site.offset(-1, -1).block())) corner.refresh();
+                        || TILES.containsKey(site.offset(-1, -1).block())) corner.refresh(site);
                 else CORNERS.remove(site);
             }
     }
@@ -394,11 +387,14 @@ public final class FireClient {
     }
 
     private static void markEffects(FirePacket.Sample sample) {
-        for (int dx = -1; dx <= 1; dx++)
-            for (int dz = -1; dz <= 1; dz++) {
-                var tile = TILES.get(sample.site().offset(dx, dz).block());
-                if (tile == null) continue;
-                tile.accept(sample);
+        // Only a site on a block edge can affect more than its own tile.
+        var site = sample.site();
+        int minX = (site.x() - 1) >> 3, maxX = (site.x() + 1) >> 3;
+        int minZ = (site.z() - 1) >> 3, maxZ = (site.z() + 1) >> 3;
+        for (int x = minX; x <= maxX; x++)
+            for (int z = minZ; z <= maxZ; z++) {
+                var tile = TILES.get(new BlockPos(x, site.y(), z));
+                if (tile != null) tile.accept(sample);
             }
     }
 
@@ -413,9 +409,6 @@ public final class FireClient {
         CORNERS.clear();
         clearTiles();
         SMOKE_SITES.clear();
-        FLAME_SITES.clear();
-        VISIBLE_SMOKE.clear();
-        VISIBLE_PLUMES.clear();
         JoinedFlames.WORLD.release();
         FallingTimberFlames.clear();
         FireParticles.clear();
@@ -440,34 +433,16 @@ public final class FireClient {
         return ((h ^ (h >>> 31)) & 65535) / 65535f;
     }
 
-    private static float heat(FirePacket.Sample s, double now) {
-        if (s == null || s.quenched() || s.fuel() == 3) return 0;
-        double age = now - s.ignition();
-        return clamp(age / 3)
-                * clamp((FireField.lifetime(s.fuel()) - age) / (s.fuel() == 2 ? 40.0 : 12.0));
-    }
-
     static void collectActivity(FireActivity activity) {
         var level = Minecraft.getInstance().level;
         if (level == null || !dimension.equals(level.dimension().location().toString())) return;
         double worldTime = level.getGameTime() + serverOffset;
         var clocks = FireClocks.get(level);
-        var iterator = FLAME_SITES.values().iterator();
-        while (iterator.hasNext()) {
-            var sample = iterator.next();
-            double now = clocks.time(sample.block(), worldTime);
-            if (now - sample.ignition() >= FireField.lifetime(sample.fuel())) {
-                iterator.remove();
-                continue;
-            }
-            var site = sample.site();
-            if (!level.getChunkSource().hasChunk(site.x() >> 7, site.z() >> 7)) continue;
-            activity.add(
-                    (site.x() + .5) / 8,
-                    site.y() + 1,
-                    (site.z() + .5) / 8,
-                    heat(sample, now) * (sample.fuel() == 2 ? 2f : 1f) / 64,
-                    .15f);
+        for (var tile : TILES.values()) {
+            if (!tile.plumes.active()) continue;
+            var pos = tile.pos;
+            if (!level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) continue;
+            tile.plumes.collectActivity(clocks.time(pos, worldTime), activity);
         }
     }
 
@@ -485,7 +460,7 @@ public final class FireClient {
     }
 
     /** Per-frame sine and cosine of the ember flicker's time term. */
-    private static double flickerTime = Double.NaN, flickerSin, flickerCos;
+    private static double flickerSin, flickerCos;
 
     private static final class Tile {
         final BlockPos pos;
@@ -568,107 +543,72 @@ public final class FireClient {
         return CORNERS.computeIfAbsent(site, Corner::new);
     }
 
-    private static final class Corner {
+    private static final class Corner extends BurnCornerState {
         final double x, y, z;
-        final FireField.Site[] sources;
-        final FirePacket.Sample[] values = new FirePacket.Sample[4];
-        final BurnCornerState burn = new BurnCornerState(values);
-        long updated = -1;
-        float cover, hot, ember, dry;
-        /** Fixed part of this corner's ember flicker: sin and cos of its phase. */
         final double phaseSin, phaseCos;
-        // One cached alpha per ground layer, kept as fields so a frame's pass reads one object.
-        long charFrame, dryFrame, heatFrame, emberFrame;
-        float charAlpha, dryAlpha, heatAlpha, emberAlpha;
+        long updated = -1;
+        float heatAlpha, emberAlpha;
 
         Corner(FireField.Site site) {
+            super(new FirePacket.Sample[4]);
             x = site.x() / 8.0;
             y = site.y() + 1.008;
             z = site.z() / 8.0;
-            sources =
-                    new FireField.Site[] {
-                        site, site.offset(-1, 0), site.offset(0, -1), site.offset(-1, -1)
-                    };
             double phase = ShaderPackRendering.emberPhase(x, z);
             phaseSin = Math.sin(phase);
             phaseCos = Math.cos(phase);
-            refresh();
+            refresh(site);
         }
 
-        void refresh() {
-            burn.invalidate();
+        void refresh(FireField.Site site) {
+            for (int dx = 0; dx <= 1; dx++)
+                for (int dz = 0; dz <= 1; dz++) replace(dx, dz, SAMPLES.get(site.offset(-dx, -dz)));
+        }
+
+        @Override
+        void invalidate() {
+            super.invalidate();
             updated = -1;
-            for (int i = 0; i < sources.length; i++) values[i] = SAMPLES.get(sources[i]);
         }
 
+        @Override
         void update(double now) {
             if (updated == frame) return;
             updated = frame;
-            burn.update(now, FireClocks.get(Minecraft.getInstance().level));
-            cover = burn.cover;
-            hot = burn.heat;
-            ember = burn.ember;
-            dry = burn.dry;
+            super.update(now, FireClocks.get(Minecraft.getInstance().level));
+            if (!textured) return;
+            // Both emissive passes share these four cells and the same animation clock.
+            heatAlpha =
+                    ShaderPackRendering.groundAlpha(
+                            ShaderPackRendering.GroundLayer.HEAT, cover, heat, ember, dry, 0);
+            emberAlpha =
+                    ShaderPackRendering.groundAlpha(
+                            ShaderPackRendering.GroundLayer.EMBER,
+                            cover,
+                            heat,
+                            ember,
+                            dry,
+                            flickerSin * phaseCos + flickerCos * phaseSin);
         }
 
         void draw(VertexConsumer v, double now) {
             update(now);
             v.addVertex((float) (x - cameraX), (float) (y - cameraY), (float) (z - cameraZ))
-                    .setColor(cover, hot, ember, dry)
+                    .setColor(cover, heat, ember, dry)
                     .setUv((float) x, (float) z);
         }
 
         float alpha(ShaderPackRendering.GroundLayer layer, double now) {
-            return switch (layer) {
-                case CHAR -> {
-                    if (charFrame != frame) {
-                        charAlpha = computeAlpha(layer, now);
-                        charFrame = frame;
-                    }
-                    yield charAlpha;
-                }
-                case DRY -> {
-                    if (dryFrame != frame) {
-                        dryAlpha = computeAlpha(layer, now);
-                        dryFrame = frame;
-                    }
-                    yield dryAlpha;
-                }
-                case HEAT -> {
-                    if (heatFrame != frame) {
-                        heatAlpha = computeAlpha(layer, now);
-                        heatFrame = frame;
-                    }
-                    yield heatAlpha;
-                }
-                case EMBER -> {
-                    if (emberFrame != frame) {
-                        emberAlpha = computeAlpha(layer, now);
-                        emberFrame = frame;
-                    }
-                    yield emberAlpha;
-                }
-            };
-        }
-
-        private float computeAlpha(ShaderPackRendering.GroundLayer layer, double now) {
-            update(now);
-            if (layer != ShaderPackRendering.GroundLayer.EMBER)
-                return ShaderPackRendering.groundAlpha(layer, cover, hot, ember, dry, 0);
-            if (now != flickerTime) {
-                flickerTime = now;
-                double time = now / 20 * 2.1;
-                flickerSin = Math.sin(time);
-                flickerCos = Math.cos(time);
-            }
-            // sin(time + phase), expanded so each corner needs no sine of its own.
-            return ShaderPackRendering.groundAlpha(
-                    layer, cover, hot, ember, dry, flickerSin * phaseCos + flickerCos * phaseSin);
+            if (updated != frame) update(now);
+            return layer == ShaderPackRendering.GroundLayer.HEAT ? heatAlpha : emberAlpha;
         }
     }
 
     private static void drawTexturedGround(
             double now, net.minecraft.client.renderer.culling.Frustum frustum) {
+        double time = now / 20 * 2.1;
+        flickerSin = Math.sin(time);
+        flickerCos = Math.cos(time);
         // Ground cells have disjoint interiors and opaque terrain behind them. Their material
         // passes have a fixed order; sorting every cell cannot improve that order.
         for (var layer : GROUND_LAYERS) {
@@ -789,7 +729,7 @@ public final class FireClient {
 
     private static int proceduralColor(Corner corner, double now) {
         corner.update(now);
-        return RetainedQuads.color(corner.cover, corner.hot, corner.ember, corner.dry);
+        return RetainedQuads.color(corner.cover, corner.heat, corner.ember, corner.dry);
     }
 
     private static void drawHeat(VertexConsumer vertices, Tile tile, double now) {
@@ -976,33 +916,11 @@ public final class FireClient {
             FireParticles.begin(mc.level, camera, !reflectionPass);
             if (!glowPass) {
                 JoinedFlames.WORLD.clear();
-                for (var tile : VISIBLE_PLUMES) tile.plumes.clear();
-                VISIBLE_PLUMES.clear();
-                var activeFlames = FLAME_SITES.values().iterator();
-                while (activeFlames.hasNext()) {
-                    var sample = activeFlames.next();
-                    var tile = TILES.get(sample.block());
-                    double burnTime =
-                            tile == null
-                                    ? FireClocks.get(mc.level).time(sample.block(), now)
-                                    : tile.time;
-                    double age = burnTime - sample.ignition();
-                    if (age >= FireField.lifetime(sample.fuel())) {
-                        activeFlames.remove();
-                        continue;
-                    }
-                    float strength = heat(sample, burnTime);
-                    if (strength < .01 || tile == null || !tile.visible) continue;
-                    if (!tile.plumes.occupied) VISIBLE_PLUMES.add(tile);
-                    tile.plumes.add(
-                            sample.site().x(),
-                            sample.site().z(),
-                            strength,
-                            age / FireField.lifetime(sample.fuel()),
-                            sample.fuel() == 2);
-                }
-                for (var tile : VISIBLE_PLUMES) {
+                for (var tile : TILES.values()) {
                     var plumes = tile.plumes;
+                    if (!tile.visible || !plumes.active()) continue;
+                    plumes.update(tile.time);
+                    if (!plumes.occupied) continue;
                     for (int group = 0; group < GroundPlumes.COUNT; group++) {
                         if (plumes.weight[group] == 0) continue;
                         double x = plumes.x[group] / plumes.weight[group],
@@ -1051,35 +969,35 @@ public final class FireClient {
             JoinedFlames.WORLD.render(camera, flatRight, reflectionPass, glowPass);
             if (reflectionPass) return;
 
-            VISIBLE_SMOKE.clear();
-            var smokeIterator = SMOKE_SITES.values().iterator();
-            while (smokeIterator.hasNext()) {
-                var s = smokeIterator.next();
-                double burnTime = FireClocks.get(mc.level).time(s.block(), now);
-                if (s.quenched() || s.fuel() == 3 || burnTime - s.ignition() >= 520) {
-                    smokeIterator.remove();
-                    continue;
-                }
-                var tile = TILES.get(s.block());
-                if (burnTime - s.ignition() >= 10
-                        && tile != null
-                        && tile.visible
-                        && tile.distance <= 48 * 48) VISIBLE_SMOKE.add(s);
-            }
-            for (var s : VISIBLE_SMOKE) {
-                double burnTime = FireClocks.get(mc.level).time(s.block(), now);
-                double age = (burnTime - s.ignition()) / 20.0;
-                FireParticles.emit(
-                        (s.site().x() + .5) / 8.0,
-                        s.site().y() + 1.12,
-                        (s.site().z() + .5) / 8.0,
-                        heat(s, burnTime),
-                        clamp(age / 2) * clamp((26 - age) / 20));
-            }
+            if (FireParticles.accepting()) emitGroundSmoke();
             FireParticles.render(e, BUFFER);
         } finally {
             modelView.popMatrix();
             RenderSystem.applyModelViewMatrix();
+        }
+    }
+
+    private static void emitGroundSmoke() {
+        var sites = SMOKE_SITES.values().iterator();
+        while (sites.hasNext()) {
+            var sample = sites.next();
+            var tile = TILES.get(sample.block());
+            if (tile == null
+                    || sample.quenched()
+                    || sample.fuel() == 3
+                    || tile.time - sample.ignition() >= 520) {
+                sites.remove();
+                continue;
+            }
+            if (!tile.visible || tile.distance > 48 * 48 || tile.time - sample.ignition() < 10)
+                continue;
+            double age = (tile.time - sample.ignition()) / 20.0;
+            FireParticles.emit(
+                    (sample.site().x() + .5) / 8.0,
+                    sample.site().y() + 1.12,
+                    (sample.site().z() + .5) / 8.0,
+                    GroundPlumes.strength(sample, tile.time),
+                    clamp(age / 2) * clamp((26 - age) / 20));
         }
     }
 }

@@ -11,7 +11,7 @@ import com.zerotheabsolute.realisticfirephysics.simulation.FireClocks;
  * <p>Channel offsets and slopes are plain fields: tens of thousands of corners are read every
  * frame, so each one stays a single object instead of one object plus two small arrays.
  */
-final class BurnCornerState {
+class BurnCornerState {
     private static final int SCORCH_TICKS = 8, HEAT_RISE_TICKS = 3;
     private static final int GROUND_FADE_TICKS = 12, VEGETATION_FADE_TICKS = 40;
     private static final double CORNER_WEIGHT = .25;
@@ -44,6 +44,12 @@ final class BurnCornerState {
             FireField.lifetime(fuel),
             FireField.coolTime(fuel)
         };
+    }
+
+    /** The four cells meeting here are stored in (x + 2*z) order, looking toward -X and -Z. */
+    void replace(int dx, int dz, FirePacket.Sample sample) {
+        samples[dx + 2 * dz] = sample;
+        invalidate();
     }
 
     void invalidate() {

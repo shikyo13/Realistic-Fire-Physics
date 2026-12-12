@@ -27,6 +27,10 @@ final class FlameWave {
                                                 * .3);
     }
 
+    double surge() {
+        return crest * crest;
+    }
+
     double height(double heat, double vigor) {
         return 1 + (.07 + .09 * heat + .04 * vigor) * broad + .015 * tip;
     }

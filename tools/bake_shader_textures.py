@@ -78,24 +78,27 @@ def render(obj, size, seconds, tint, scale=1, root_softness=.025):
     viewport(0, 0, size, size); clear_color(0, 0, 0, 0); clear(0x4000); use(obj)
     f1(uniform(obj,b'GameTime'), seconds/1200); f1(uniform(obj,b'BakeScale'), scale); f4(uniform(obj,b'BakeTint'), *tint)
     f1(uniform(obj,b'RootSoftness'),root_softness)
+    f1(uniform(obj,b'Phase'),seconds * RATE / FRAMES)
     draw(4,0,3); pixels=(C.c_ubyte*(size*size*4))(); read(0,0,size,size,0x1908,0x1401,pixels)
     return Image.frombytes('RGBA',(size,size),bytes(pixels))
 
 def atlas(name, size):
-    source_name='flame' if name=='surface_flame' else name
-    source=(SHADERS/(source_name+'.fsh')).read_text()
+    periodic = {'surface_flame': 'wildfire.fsh', 'smoke': 'soot.fsh'}
+    source = ((ROOT / 'tools' / periodic[name]) if name in periodic
+              else (SHADERS / (name + '.fsh'))).read_text()
     source=re.sub(r'#moj_import <realisticfirephysics:([a-z_]+\.glsl)>',
                   lambda match: (INCLUDES / match.group(1)).read_text(), source)
     if name != 'smoke':
         # Entity blending multiplies alpha itself, unlike the additive native pass.
         source=source.replace('color*(mask+halo)*tint.a,(mask+halo)*tint.a','color,(mask+halo)*tint.a')
     obj=program(source); tint=(.37,.35,.32,1) if name=='smoke' else (1,.31,.31,1)
-    frames=[render(obj,size,i/RATE,tint,root_softness=.22 if name=='surface_flame' else .025) for i in range(FRAMES+BLEND)]
+    blend = 0 if name in periodic else BLEND
+    frames=[render(obj,size,i/RATE,tint) for i in range(FRAMES+blend)]
     sheet=Image.new('RGBA',(size*COLUMNS,size*(FRAMES//COLUMNS)))
     for i in range(FRAMES):
-        frame=frames[i+BLEND]
-        if i>=FRAMES-BLEND:
-            j=i-(FRAMES-BLEND);frame=Image.blend(frame,frames[j],(j+1)/BLEND)
+        frame=frames[i+blend]
+        if i>=FRAMES-blend:
+            j=i-(FRAMES-blend);frame=Image.blend(frame,frames[j],(j+1)/blend)
         sheet.paste(frame,((i%COLUMNS)*size,(i//COLUMNS)*size))
     sheet.save(OUTPUT/(name+'.png'))
     print(name, sheet.size, flush=True)
