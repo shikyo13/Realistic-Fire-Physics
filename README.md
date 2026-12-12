@@ -2,7 +2,7 @@
 
 A dropped torch can light the grass at your feet. Wind carries the fire through the undergrowth, heat climbs the trunks, and burning trees fall with their branches still alight.
 
-[Download](https://github.com/shikyo13/Realistic-Fire-Physics/releases/latest) · [Gameplay](https://www.youtube.com/watch?v=FxjnWVR2tsA) · [Settings and commands](#configuration) · [Issues](https://github.com/shikyo13/Realistic-Fire-Physics/issues) · [Discord](https://discord.gg/NrdXnbWzGC)
+[Download](https://github.com/shikyo13/Realistic-Fire-Physics/releases/latest) · [Gameplay](https://www.youtube.com/watch?v=JK-a3Bw5uwI) · [Settings and commands](#configuration) · [Issues](https://github.com/shikyo13/Realistic-Fire-Physics/issues) · [Discord](https://discord.gg/NrdXnbWzGC)
 
 ![Fire spreads outward through a grove, leaving charred ground behind the flames](docs/images/grove.jpg)
 

@@ -22,12 +22,21 @@ public final class CombustionFlux {
     private final double[] mixing = new double[REACTORS];
     private final double[] mixingTarget = new double[REACTORS];
     private final double[] temperature = new double[REACTORS];
-    private final SplittableRandom random;
+    private final double[] untilMix = new double[REACTORS];
+    private final double[] phaseOffset = new double[REACTORS];
+    private final SplittableRandom random, timing;
     private CombustionState target = CombustionState.SILENT;
-    private double heat, supply, moisture, airflow, mixingClock;
+    private double heat, supply, moisture, airflow;
 
     public CombustionFlux(long seed) {
         random = new SplittableRandom(seed);
+        timing = new SplittableRandom(seed ^ 0xd1b54a32d192ed03L);
+        // A common onset puts a regular 36 Hz pulse in the pressure derivative. Give each
+        // reactor its own slot in the cycle and vary the onset within that slot.
+        for (int i = 0; i < REACTORS; i++) {
+            phaseOffset[i] = timing.nextDouble() / REACTORS;
+            untilMix[i] = (double) i / REACTORS + phaseOffset[i];
+        }
     }
 
     public void update(CombustionState state) {
@@ -50,13 +59,24 @@ public final class CombustionFlux {
                                         * (CALM_MIXING_RESPONSE
                                                 + (TURBULENT_MIXING_RESPONSE - CALM_MIXING_RESPONSE)
                                                         * activity));
-        mixingClock +=
+        double advance =
                 STEP * (CALM_MIXING_RATE + (TURBULENT_MIXING_RATE - CALM_MIXING_RATE) * activity);
-        boolean freshMixing = mixingClock >= 1;
-        if (freshMixing) mixingClock -= Math.floor(mixingClock);
         for (int i = 0; i < REACTORS; i++) {
-            if (freshMixing) mixingTarget[i] = random.nextDouble(-1, 1);
-            mixing[i] += (mixingTarget[i] - mixing[i]) * response;
+            double targetMix = mixingTarget[i];
+            untilMix[i] -= advance;
+            if (untilMix[i] <= 0) {
+                // During gusts, ease in late changes for the fraction of this step they missed.
+                double previous = targetMix;
+                targetMix = mixingTarget[i] = random.nextDouble(-1, 1);
+                double beforeChange = 1 + untilMix[i] / advance;
+                targetMix += (previous - targetMix) * (.5 * activity) * beforeChange;
+
+                // Carry the overshoot so the event rate follows the wind without clock drift.
+                double offset = timing.nextDouble() / REACTORS;
+                untilMix[i] += 1 - phaseOffset[i] + offset;
+                phaseOffset[i] = offset;
+            }
+            mixing[i] += (targetMix - mixing[i]) * response;
             double oxygen = Math.max(.05, ventilation + fluctuation * mixing[i]);
             double thermalTarget = heat * (1 - .7 * moisture);
             temperature[i] += (thermalTarget - temperature[i]) * THERMAL_RESPONSE;

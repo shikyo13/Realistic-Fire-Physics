@@ -12,6 +12,8 @@ public final class SpectralExtension {
     private static final double CUTOFF_HZ = 180, BLEND_START_HZ = 165, BLEND_END_HZ = 195;
     private static final double FIT_WIDTH_HZ = 10;
     private static final double HIGH_PASS_HZ = 30;
+    private static final double TORCH_ENERGY_RESPONSE = -Math.expm1(-1.0 / (.0012 * SAMPLE_RATE));
+    private static final double TORCH_ENERGY_MIX = .88, TORCH_GAIN_LIMIT = 1.45;
     private static final Radix2Fft FFT = new Radix2Fft(SIZE);
     private static final double HIGH_PASS_MEMORY =
             Math.exp(-2 * Math.PI * HIGH_PASS_HZ / SAMPLE_RATE);
@@ -23,9 +25,15 @@ public final class SpectralExtension {
             low = new double[SIZE],
             fit = new double[SIZE];
     private final PowerLawNoise generator;
-    private double previousInput, previousFiltered;
+    private final boolean torch;
+    private double previousInput, previousFiltered, meanSquare;
 
     public SpectralExtension(long seed) {
+        this(seed, FireSoundProfile.TORCH);
+    }
+
+    SpectralExtension(long seed, FireSoundProfile profile) {
+        torch = profile == FireSoundProfile.TORCH;
         generator = new PowerLawNoise(SAMPLE_RATE, 3, CUTOFF_HZ, seed);
         for (int k = 0; k < SIZE; k++) {
             window[k] = Math.sin(Math.PI * (k + .5) / SIZE);
@@ -48,13 +56,21 @@ public final class SpectralExtension {
             previousInput = value;
             previousFiltered = filtered;
             pressure[SIZE - HOP + i] = filtered;
-            noise[SIZE - HOP + i] = generator.next();
+            double sample = generator.next();
+            if (torch) {
+                // Follow local flame energy through pressure zero crossings. Leave a small
+                // instantaneous contribution so short flares still have a defined attack.
+                double power = filtered * filtered;
+                meanSquare += TORCH_ENERGY_RESPONSE * (power - meanSquare);
+                sample *= Math.sqrt(TORCH_ENERGY_MIX * meanSquare + (1 - TORCH_ENERGY_MIX) * power);
+            }
+            noise[SIZE - HOP + i] = sample;
         }
         Arrays.fill(pi, 0);
         Arrays.fill(ni, 0);
         for (int i = 0; i < SIZE; i++) {
             pr[i] = pressure[i] * window[i];
-            nr[i] = Math.abs(pr[i]) * noise[i];
+            nr[i] = (torch ? window[i] : Math.abs(pr[i])) * noise[i];
         }
         FFT.transform(pr, pi, false);
         FFT.transform(nr, ni, false);
@@ -67,6 +83,7 @@ public final class SpectralExtension {
             c += fit[k] * (lo * lo - 1) * signalPower;
         }
         double beta = positiveRoot(a, b, c);
+        if (torch) beta = torchGain(beta);
         for (int k = 0; k < SIZE; k++) {
             pr[k] = low[k] * pr[k] + beta * (1 - low[k]) * nr[k];
             pi[k] = low[k] * pi[k] + beta * (1 - low[k]) * ni[k];
@@ -77,6 +94,13 @@ public final class SpectralExtension {
         for (int i = 0; i < HOP; i++) output[i] = (float) accumulated[i];
         System.arraycopy(accumulated, HOP, accumulated, 0, SIZE - HOP);
         Arrays.fill(accumulated, SIZE - HOP, SIZE, 0);
+    }
+
+    // A spectral null near the crossover can otherwise drive the entire high band in one hop.
+    // Round off large fits smoothly while preserving the slope at zero.
+    static double torchGain(double fit) {
+        double ratio = fit / TORCH_GAIN_LIMIT;
+        return fit / Math.sqrt(Math.sqrt(1 + ratio * ratio * ratio * ratio));
     }
 
     static double positiveRoot(double a, double b, double c) {

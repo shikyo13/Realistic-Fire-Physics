@@ -28,7 +28,7 @@ public final class FireSynthesizer {
         softeningResponse = 1 - Math.exp(-2 * Math.PI * profile.softeningFrequency / SAMPLE_RATE);
         flux = new CombustionFlux(seed);
         pressure = new FluxPressure(flux::next, CombustionFlux.STEPS_PER_SECOND, SAMPLE_RATE);
-        extension = new SpectralExtension(seed ^ 0x9e3779b97f4a7c15L);
+        extension = new SpectralExtension(seed ^ 0x9e3779b97f4a7c15L, profile);
         crackle = new CrackleSynthesizer(seed ^ 0xc6bc279692b5cc83L);
         flutter = new FlameFlutter(seed ^ 0x165667b19e3779f9L);
     }

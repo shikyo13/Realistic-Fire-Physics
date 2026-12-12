@@ -43,6 +43,34 @@ class CombustionAudioTest {
     }
 
     @Test
+    void torchCrossoverKeepsSmallFitsAndBoundsNearNulls() {
+        assertEquals(0, SpectralExtension.torchGain(0));
+        assertEquals(.4, SpectralExtension.torchGain(.4), .001);
+        double previous = 0;
+        for (double fit : new double[] {.1, .4, 1, 2, 18, 1e6}) {
+            double gain = SpectralExtension.torchGain(fit);
+            assertTrue(gain >= previous && gain <= 1.45 + 1e-12);
+            previous = gain;
+        }
+    }
+
+    @Test
+    void quietTorchHasNoSuddenBroadbandSpikesBetweenWoodPops() {
+        int rate = FireSynthesizer.SAMPLE_RATE;
+        var samples = new float[5 * rate];
+        for (long seed : new long[] {31, 881, 2742}) {
+            var synth = new FireSynthesizer(seed);
+            synth.update(new CombustionState(1, 1, 0, .4f, 0));
+            synth.render(samples, 0, samples.length);
+            double largestChange = 0;
+            for (int i = rate; i < samples.length; i++) {
+                largestChange = Math.max(largestChange, Math.abs(samples[i] - samples[i - 1]));
+            }
+            assertTrue(largestChange > .004 && largestChange < .022);
+        }
+    }
+
+    @Test
     void spectralExtensionCannotMakeSoundFromSilence() {
         var extension = new SpectralExtension(7);
         float[] input = new float[SpectralExtension.HOP], output = input.clone();

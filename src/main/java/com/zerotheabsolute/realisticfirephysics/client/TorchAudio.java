@@ -122,15 +122,21 @@ public final class TorchAudio {
         }
 
         private void position() {
-            boolean right = owner.getMainArm() == HumanoidArm.RIGHT;
-            if (!TorchState.isLit(owner.getMainHandItem())) right = !right;
+            var camera = Minecraft.getInstance().gameRenderer.getMainCamera();
+            boolean firstPerson = camera.getEntity() == owner && !camera.isDetached();
+            boolean mainRight = owner.getMainArm() == HumanoidArm.RIGHT;
+            boolean mainLit = TorchState.isLit(owner.getMainHandItem());
+            boolean offLit = TorchState.isLit(owner.getOffhandItem());
+            double side =
+                    TorchAcoustics.handOffset(
+                            mainRight ? mainLit : offLit, mainRight ? offLit : mainLit, firstPerson);
             TorchAcoustics.heldPosition(
                     owner.getX(),
                     owner.getEyeY(),
                     owner.getZ(),
                     owner.getYRot(),
                     owner.getXRot(),
-                    right,
+                    side,
                     wick);
             x = wick[0];
             y = wick[1];

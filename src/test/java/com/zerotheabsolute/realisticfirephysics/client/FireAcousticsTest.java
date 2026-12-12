@@ -38,9 +38,11 @@ class FireAcousticsTest {
     @Test
     void heldTorchFollowsTheHandAndYawInsteadOfTheCamera() {
         double[] right = new double[3], left = new double[3], turned = new double[3];
-        TorchAcoustics.heldPosition(0, 2, 0, 0, 0, true, right);
-        TorchAcoustics.heldPosition(0, 2, 0, 0, 0, false, left);
-        TorchAcoustics.heldPosition(0, 2, 0, 180, 0, true, turned);
+        double side = TorchAcoustics.handOffset(true, false, false);
+        assertEquals(.32, side);
+        TorchAcoustics.heldPosition(0, 2, 0, 0, 0, side, right);
+        TorchAcoustics.heldPosition(0, 2, 0, 0, 0, -side, left);
+        TorchAcoustics.heldPosition(0, 2, 0, 180, 0, side, turned);
         assertTrue(right[0] < 0 && left[0] > 0);
         assertEquals(right[1], left[1]);
         assertEquals(right[2], left[2]);
@@ -48,5 +50,23 @@ class FireAcousticsTest {
         assertEquals(-right[2], turned[2], .00001);
         assertEquals(1, TorchAcoustics.distanceGain(.6));
         assertTrue(TorchAcoustics.distanceGain(4) < .65f);
+    }
+
+    @Test
+    void firstPersonTorchKeepsASmallMirroredHandCueAtEveryViewingAngle() {
+        double side = TorchAcoustics.handOffset(true, false, true);
+        assertTrue(side > 0 && side < .065);
+        assertEquals(-side, TorchAcoustics.handOffset(false, true, true));
+        assertEquals(0, TorchAcoustics.handOffset(true, true, true));
+        assertEquals(0, TorchAcoustics.handOffset(false, false, true));
+        double[] wick = new double[3];
+        for (int yaw : new int[] {0, 43, 90, 180, 270}) {
+            double radians = Math.toRadians(yaw);
+            for (int pitch : new int[] {-90, 0, 22, 90}) {
+                TorchAcoustics.heldPosition(0, 2, 0, yaw, pitch, side, wick);
+                double lateral = -Math.cos(radians) * wick[0] - Math.sin(radians) * wick[2];
+                assertEquals(side, lateral, 1e-9);
+            }
+        }
     }
 }
