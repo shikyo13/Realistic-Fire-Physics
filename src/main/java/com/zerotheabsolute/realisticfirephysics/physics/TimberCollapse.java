@@ -1,6 +1,7 @@
 package com.zerotheabsolute.realisticfirephysics.physics;
 
 import com.zerotheabsolute.realisticfirephysics.FireSettings;
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
 import com.zerotheabsolute.realisticfirephysics.compat.LegacyNames;
 import com.zerotheabsolute.realisticfirephysics.simulation.FireClocks;
 import com.zerotheabsolute.realisticfirephysics.structure.StructureField;
@@ -87,7 +88,9 @@ public final class TimberCollapse extends SavedData {
 
                     public boolean log(BlockPos p) {
                         var s = level.getBlockState(p);
-                        return s.is(BlockTags.LOGS_THAT_BURN) && !s.hasBlockEntity();
+                        return s.is(BlockTags.LOGS_THAT_BURN)
+                                && !s.hasBlockEntity()
+                                && !DynamicTreeSupport.branch(s);
                     }
 
                     public boolean supports(BlockPos p) {
@@ -114,7 +117,9 @@ public final class TimberCollapse extends SavedData {
                                     if (!FireClocks.ticking(level, ChunkPos.asLong(p))) return null;
                                     var state = level.getBlockState(p);
                                     return new TimberCanopy.Probe(
-                                            state.is(BlockTags.LEAVES) && !state.hasBlockEntity(),
+                                            state.is(BlockTags.LEAVES)
+                                                    && !state.hasBlockEntity()
+                                                    && !DynamicTreeSupport.leaves(state),
                                             state.is(BlockTags.LOGS),
                                             state.hasProperty(BlockStateProperties.DISTANCE)
                                                     ? state.getValue(BlockStateProperties.DISTANCE)

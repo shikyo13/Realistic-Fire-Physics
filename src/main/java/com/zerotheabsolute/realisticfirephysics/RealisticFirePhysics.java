@@ -4,6 +4,7 @@ import com.zerotheabsolute.realisticfirephysics.compat.LegacyNames;
 import com.zerotheabsolute.realisticfirephysics.scorch.ScorchArchive;
 import com.zerotheabsolute.realisticfirephysics.simulation.FireClockPacket;
 import com.zerotheabsolute.realisticfirephysics.simulation.FireClocks;
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
 import com.zerotheabsolute.realisticfirephysics.structure.StructureField;
 import com.zerotheabsolute.realisticfirephysics.structure.StructureFuel;
 import com.zerotheabsolute.realisticfirephysics.structure.StructurePacket;
@@ -60,6 +61,11 @@ public final class RealisticFirePhysics {
         boolean structure = StructureFuel.at(e.getLevel(), pos) != null;
         if ((!ground && !structure)
                 || !e.getEntity().mayUseItemAt(pos, e.getFace(), e.getItemStack())) return;
+        if (structure) {
+            var owner = DynamicTreeSupport.owner(e.getLevel(), pos, e.getLevel().getBlockState(pos));
+            if (owner == null || (!owner.equals(pos)
+                    && !e.getEntity().mayUseItemAt(owner, e.getFace(), e.getItemStack()))) return;
+        }
         e.setCanceled(true);
         e.setCancellationResult(InteractionResult.sidedSuccess(e.getLevel().isClientSide));
         if (!(e.getLevel() instanceof ServerLevel level)) return;

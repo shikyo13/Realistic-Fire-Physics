@@ -5,6 +5,7 @@ import com.zerotheabsolute.realisticfirephysics.FireField;
 import com.zerotheabsolute.realisticfirephysics.FireLighting;
 import com.zerotheabsolute.realisticfirephysics.FireOutbreaks;
 import com.zerotheabsolute.realisticfirephysics.FireSettings;
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
 import com.zerotheabsolute.realisticfirephysics.compat.LegacyNames;
 import com.zerotheabsolute.realisticfirephysics.scorch.ScorchArchive;
 import com.zerotheabsolute.realisticfirephysics.simulation.ChunkFireQueue;
@@ -112,6 +113,14 @@ public final class StructureField extends SavedData {
         var probe = terrain(level).probe(cell.block());
         if (probe.fuel() == null || probe.wet() || !terrain.exposed(cell.block(), cell.face()))
             return false;
+        if (probe.trunk() != null) {
+            // Burn the branch exactly once. Shells and roots are only contact points.
+            var core = probe.trunk();
+            var state = level.getBlockState(core);
+            if (!DynamicTreeSupport.branch(state)) return false;
+            var point = DynamicTreeSupport.scale(core, cell.center(), 1 / DynamicTreeSupport.width(state));
+            return ignite(level, SurfaceCell.at(core, cell.face(), point), owner);
+        }
         if (!blocks.containsKey(cell.block().asLong())
                 && active.size() >= FireSettings.MAX_TRACKED_STRUCTURE_BLOCKS) return false;
         long now = level.getGameTime();
@@ -207,9 +216,9 @@ public final class StructureField extends SavedData {
         Vec3 source = new Vec3(ground.getX() + .5, ground.getY() + 1.06, ground.getZ() + .5);
         for (Direction face : Direction.Plane.HORIZONTAL) {
             var block = ground.above().relative(face);
-            if (terrain(level).burnable(block)) igniteFrom(level, block, source, owner);
+            if (terrain(level).acceptsHeat(block)) igniteFrom(level, block, source, owner);
         }
-        if (terrain(level).burnable(ground.above()))
+        if (terrain(level).acceptsHeat(ground.above()))
             igniteFrom(level, ground.above(), source, owner);
         if (FireSettings.RISING_HEAT.get() || FireSettings.EMBER_IGNITION.get())
             heat.offer(ground, true);
@@ -425,6 +434,7 @@ public final class StructureField extends SavedData {
             boolean weakenedLog =
                     FireSettings.FALLING_LOGS.get()
                             && block.state.is(net.minecraft.tags.BlockTags.LOGS_THAT_BURN)
+                            && !DynamicTreeSupport.branch(block.state)
                             && block.count >= 128;
             int failureTicks =
                     weakenedLog
@@ -457,7 +467,7 @@ public final class StructureField extends SavedData {
         Vec3 center = Vec3.atCenterOf(block.pos);
         for (Direction face : StructureTerrain.FACES) {
             var neighbor = block.pos.relative(face);
-            if (terrain.burnable(neighbor)) igniteFrom(level, neighbor, center, block.outbreak);
+            if (terrain.acceptsHeat(neighbor)) igniteFrom(level, neighbor, center, block.outbreak);
         }
         var ground = block.pos.below();
         if (FireField.fuel(level, ground) > 0)

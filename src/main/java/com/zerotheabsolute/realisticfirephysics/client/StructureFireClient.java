@@ -5,6 +5,7 @@ import com.zerotheabsolute.realisticfirephysics.FireLighting;
 import com.zerotheabsolute.realisticfirephysics.FireSettings;
 import com.zerotheabsolute.realisticfirephysics.scorch.ChunkScars;
 import com.zerotheabsolute.realisticfirephysics.simulation.FireClocks;
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
 import com.zerotheabsolute.realisticfirephysics.structure.BurningBlock;
 import com.zerotheabsolute.realisticfirephysics.structure.StructureFuel;
 import com.zerotheabsolute.realisticfirephysics.structure.StructurePacket;
@@ -278,8 +279,11 @@ final class StructureFireClient {
         final Vec3[] anchors = new Vec3[SurfaceCell.FACE_CELLS];
         final float[] seeds = new float[SurfaceCell.FACE_CELLS];
 
+        final double width;
+
         Face(BurningBlock block, Direction direction) {
             this.block = block;
+            width = DynamicTreeSupport.width(block.state);
             this.direction = direction;
             normal = Vec3.atLowerCornerOf(direction.getNormal());
             for (int index = 0; index < anchors.length; index++) {
@@ -292,14 +296,18 @@ final class StructureFireClient {
                                 + PLUME_JITTER
                                         * (noise(global * 912931L + block.pos.asLong()) - .5);
                 anchors[index] =
-                        new SurfaceCell(block.pos, direction, 0, 0)
-                                .point(Math.clamp(u, .02, .98), Math.clamp(v, .02, .98))
+                        point(Math.clamp(u, .02, .98), Math.clamp(v, .02, .98))
                                 .add(normal.scale(.065 + seed * .045));
             }
 
             for (int v = 0; v < CORNER_WIDTH; v++)
                 for (int u = 0; u < CORNER_WIDTH; u++)
                     corners[v * CORNER_WIDTH + u] = new Corner(this, u, v);
+        }
+
+        private Vec3 point(double u, double v) {
+            var point = new SurfaceCell(block.pos, direction, 0, 0).point(u, v);
+            return DynamicTreeSupport.scale(block.pos, point, width);
         }
 
         Corner corner(int u, int v) {
@@ -323,8 +331,7 @@ final class StructureFireClient {
             this.u = u;
             this.v = v;
             point =
-                    new SurfaceCell(face.block.pos, face.direction, 0, 0)
-                            .point(u / (double) GRID, v / (double) GRID)
+                    face.point(u / (double) GRID, v / (double) GRID)
                             .add(face.normal.scale(SURFACE_OFFSET));
             // Clamp at the block edge so adjacent faces join without an uncharred seam.
             cells = new int[4];

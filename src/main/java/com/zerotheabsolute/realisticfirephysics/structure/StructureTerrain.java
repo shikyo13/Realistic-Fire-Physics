@@ -1,5 +1,7 @@
 package com.zerotheabsolute.realisticfirephysics.structure;
 
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
+
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 
 import net.minecraft.core.BlockPos;
@@ -12,7 +14,7 @@ import net.minecraft.world.level.block.state.BlockState;
 final class StructureTerrain implements SurfaceCell.SurfaceAccess {
     static final Direction[] FACES = Direction.values();
 
-    record Probe(BlockState state, StructureFuel fuel, int exposed, boolean wet) {}
+    record Probe(BlockState state, StructureFuel fuel, int exposed, boolean wet, BlockPos trunk) {}
 
     private final Long2ObjectOpenHashMap<Probe> cache = new Long2ObjectOpenHashMap<>();
     private final ServerLevel level;
@@ -36,9 +38,11 @@ final class StructureTerrain implements SurfaceCell.SurfaceAccess {
     }
 
     private Probe inspect(BlockPos pos) {
-        if (!level.hasChunkAt(pos)) return new Probe(null, null, 0, true);
+        if (!level.hasChunkAt(pos)) return new Probe(null, null, 0, true, null);
         var state = level.getBlockState(pos);
-        var fuel = StructureFuel.at(level, pos);
+        var owner = DynamicTreeSupport.owner(level, pos, state);
+        var fuel = owner == null ? null : StructureFuel.fuel(
+                level, owner, owner == pos ? state : level.getBlockState(owner));
         int exposed = 0;
         boolean wet = state.getFluidState().is(FluidTags.WATER) || level.isRainingAt(pos.above());
         for (Direction face : FACES) {
@@ -48,11 +52,17 @@ final class StructureTerrain implements SurfaceCell.SurfaceAccess {
             wet |= next.getFluidState().is(FluidTags.WATER);
             if (!next.isSolidRender(level, neighbor)) exposed |= 1 << face.get3DDataValue();
         }
-        return new Probe(state, fuel, exposed, wet);
+        return new Probe(state, fuel, exposed, wet, owner == pos ? null : owner);
+    }
+
+    boolean acceptsHeat(BlockPos pos) {
+        return probe(pos).fuel != null;
     }
 
     public boolean burnable(BlockPos pos) {
-        return probe(pos).fuel != null;
+        // Extra collision blocks must never create another surface in the spread graph.
+        var p = probe(pos);
+        return p.fuel != null && p.trunk == null;
     }
 
     public boolean exposed(BlockPos pos, Direction face) {

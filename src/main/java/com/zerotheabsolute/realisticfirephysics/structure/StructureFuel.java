@@ -1,5 +1,6 @@
 package com.zerotheabsolute.realisticfirephysics.structure;
 
+import com.zerotheabsolute.realisticfirephysics.compat.DynamicTreeSupport;
 import com.zerotheabsolute.realisticfirephysics.FuelRules;
 
 import net.minecraft.core.BlockPos;
@@ -25,6 +26,12 @@ public enum StructureFuel {
     public static StructureFuel at(Level level, BlockPos pos) {
         if (!level.getChunkSource().hasChunk(pos.getX() >> 4, pos.getZ() >> 4)) return null;
         BlockState state = level.getBlockState(pos);
+        var owner = DynamicTreeSupport.owner(level, pos, state);
+        if (owner == null) return null;
+        return fuel(level, owner, owner == pos ? state : level.getBlockState(owner));
+    }
+
+    static StructureFuel fuel(Level level, BlockPos pos, BlockState state) {
         if (!state.getFluidState().isEmpty() || state.isAir() || FuelRules.vegetation(state))
             return null;
         boolean flammable = false;
