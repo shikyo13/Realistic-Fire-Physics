@@ -22,6 +22,14 @@ Shaders are optional. The screenshots use Iris and Complementary Reimagined.
 
 A fallen tree can start a second fire where it lands. Use `/rfp extinguish` to put out active fires and embers while keeping the burn marks.
 
+### Dynamic Trees
+
+[Version 0.3.3](https://github.com/shikyo13/Realistic-Fire-Physics/releases/tag/v0.3.3) adds support for Dynamic Trees 1.7.2 on NeoForge 1.21.1. Dynamic Trees is optional.
+
+You can light a thick trunk by using flint and steel or a fire charge on its outer bark. A grass fire can also reach a tree along a connected surface root. Wet bark resists ignition. When you chop a burning tree, Dynamic Trees handles the fall and the wood drops, even with falling timber enabled in Realistic Fire Physics.
+
+When updating from 0.3.2, remove `realistic-fire-physics-0.3.2.jar` before installing `realistic-fire-physics-neoforge-1.21.1-0.3.3.jar` on the server and clients.
+
 ## Features
 
 - Fire spreads across ground, wood, and leaves at finer than block resolution. Stone, gaps, water, and removed fuel interrupt its path.
